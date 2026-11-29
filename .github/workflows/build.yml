@@ -33,6 +33,7 @@ jobs:
           mkdir -p app/src/main/java/$PKG_PATH
           python3 -c "import os; open('app/src/main/AndroidManifest.xml','w',encoding='utf-8').write(os.environ['MANIFEST_CODE'].replace('com.myapp.PACKAGE', os.environ['PKG']))"
           python3 -c "import os; open('app/src/main/java/' + os.environ['PKG'].replace('.', '/') + '/MainActivity.java','w',encoding='utf-8').write(os.environ['JAVA_CODE'].replace('com.myapp.PACKAGE', os.environ['PKG']))"
+          python3 -c "import os; p='app/build.gradle'; t=open(p,encoding='utf-8').read(); open(p,'w',encoding='utf-8').write(t.replace('com.myapp.PACKAGE', os.environ['PKG']))"
 
       - uses: actions/setup-java@v5
         with:
