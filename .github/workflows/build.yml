@@ -11,10 +11,10 @@ on:
         required: true
         type: string
       package_name:
-        description: 'Package - jaise com.calculator.4821'
+        description: 'Package - jaise com.calculator.app4821'
         required: true
         type: string
-        default: 'com.calculator.1234'
+        default: 'com.calculator.app1234'
 jobs:
   build:
     runs-on: ubuntu-latest
