@@ -1,78 +1,26 @@
 name: Build APK
+
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
-    inputs:
-      manifest_code:
-        description: 'Manifest'
-        required: true
-        type: string
-      java_code:
-        description: 'Java'
-        required: true
-        type: string
-      package_name:
-        description: 'Package - jaise com.calculator.app4821'
-        required: true
-        type: string
-        default: 'com.calculator.app1234'
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Java files banao
-        env:
-          MANIFEST_CODE: ${{ github.event.inputs.manifest_code }}
-          JAVA_CODE: ${{ github.event.inputs.java_code }}
-          PKG_INPUT: ${{ github.event.inputs.package_name }}
-        run: |
-          PKG="$PKG_INPUT"
-          # 1. Agar sirf number diya hai jaise 4821, to auto fix karo
-          if [[ "$PKG" =~ ^[0-9]+$ ]]; then
-            PKG="com.calculator.app$PKG"
-            echo "Sirf number mila, fix kiya: $PKG"
-          fi
-          # 2. Agar com.calculator.4821 jaisa diya hai, to usko bhi fix karo
-          if [[ "$PKG" =~ ^com\.calculator\.[0-9]+$ ]]; then
-            NUM=$(echo "$PKG" | cut -d'.' -f3)
-            PKG="com.calculator.app$NUM"
-            echo "Number wala package fix kiya: $PKG"
-          fi
-          # 3. Final validation - agar ab bhi galat hai to yahin rok do
-          if ! echo "$PKG" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$'; then
-            echo "Invalid package: $PKG - sahi format: com.calculator.app4821"
-            exit 1
-          fi
-          echo "Final Package: $PKG"
-          export PKG
-          PKG_PATH=$(echo "$PKG" | tr '.' '/')
-          mkdir -p app/src/main/java/$PKG_PATH
-          python3 -c "import os; open('app/src/main/AndroidManifest.xml','w',encoding='utf-8').write(os.environ['MANIFEST_CODE'].replace('com.myapp.PACKAGE', os.environ['PKG']))"
-          python3 -c "import os; open('app/src/main/java/' + os.environ['PKG'].replace('.', '/') + '/MainActivity.java','w',encoding='utf-8').write(os.environ['JAVA_CODE'].replace('com.myapp.PACKAGE', os.environ['PKG']))"
-          python3 -c "import os; p='app/build.gradle'; t=open(p,encoding='utf-8').read(); open(p,'w',encoding='utf-8').write(t.replace('com.myapp.PACKAGE', os.environ['PKG']))"
-          echo "--- Manifest check ---"
-          grep -o 'package="[^"]*"' app/src/main/AndroidManifest.xml || cat app/src/main/AndroidManifest.xml | head -n 5
-          echo "--- Java check ---"
-          head -n 2 app/src/main/java/$PKG_PATH/MainActivity.java
-          echo "--- build.gradle check ---"
-          grep -n "applicationId" app/build.gradle
-
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
-
-      - uses: gradle/actions/setup-gradle@v4
-
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
       - name: Build APK
         run: gradle assembleDebug
-
-      - run: cp app/build/outputs/apk/debug/app-debug.apk my-app.apk
-
-      - uses: softprops/action-gh-release@v2
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: build-${{ github.run_number }}
-          files: my-app.apk
+          name: app-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
