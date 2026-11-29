@@ -1,10 +1,16 @@
 name: Build APK
-on: [push]
+on:
+  workflow_dispatch:
+    inputs:
+      html_code:
+        description: 'HTML Code'
+        required: true
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: echo "${{ github.event.inputs.html_code }}" > app/src/main/assets/index.html
       - uses: actions/setup-java@v4
         with: { java-version: '17', distribution: 'temurin' }
       - uses: gradle/actions/setup-gradle@v3
