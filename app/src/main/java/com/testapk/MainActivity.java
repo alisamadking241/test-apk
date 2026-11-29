@@ -11,6 +11,8 @@ public class MainActivity extends Activity {
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setAllowContentAccess(true);
         w.loadUrl("file:///android_asset/index.html");
         setContentView(w);
     }
