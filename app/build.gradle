@@ -1,11 +1,11 @@
 plugins { id 'com.android.application' }
 android {
-    namespace 'com.testapk'
-    compileSdk 34
+    namespace 'com.myapp.PACKAGE'
+    compileSdk 36
     defaultConfig {
-        applicationId "com.testapk"
-        minSdk 24
-        targetSdk 34
+        applicationId "com.myapp.PACKAGE"
+        minSdk 21
+        targetSdk 36
         versionCode 1
         versionName "1.0"
     }
