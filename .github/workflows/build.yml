@@ -1,26 +1,46 @@
 name: Build APK
-
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      manifest_xml:
+        description: 'AndroidManifest.xml content'
+        required: true
+        type: string
+      main_activity_java:
+        description: 'MainActivity.java content'
+        required: true
+        type: string
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+
+      - name: Java sources likho
+        env:
+          MANIFEST_XML: ${{ github.event.inputs.manifest_xml }}
+          MAIN_JAVA: ${{ github.event.inputs.main_activity_java }}
+        run: |
+          mkdir -p app/src/main/java/com/generated/app
+          python3 -c "import os; open('app/src/main/AndroidManifest.xml','w',encoding='utf-8').write(os.environ['MANIFEST_XML'])"
+          python3 -c "import os; open('app/src/main/java/com/generated/app/MainActivity.java','w',encoding='utf-8').write(os.environ['MAIN_JAVA'])"
+
+      - uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Build APK
         run: gradle assembleDebug
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+
+      - run: cp app/build/outputs/apk/debug/app-debug.apk my-app.apk
+
+      - uses: softprops/action-gh-release@v2
         with:
-          name: app-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          tag_name: build-${{ github.run_number }}
+          files: my-app.apk
