@@ -1,29 +1,25 @@
-plugins {
-    id 'com.android.application'
-}
+plugins { id 'com.android.application' }
 
 android {
-    namespace 'com.myapp.PACKAGE'
-    compileSdk 36
+    namespace 'com.generated.app'
+    compileSdk 34
 
     defaultConfig {
-        applicationId 'com.myapp.PACKAGE'
+        applicationId "com.generated.app"
         minSdk 21
-        targetSdk 36
+        targetSdk 34
         versionCode 1
         versionName "1.0"
     }
 
-    buildTypes {
-        release {
-            minifyEnabled false
-        }
-    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    buildTypes {
+        release { minifyEnabled false }
+    }
 }
 
-dependencies {
-}
+dependencies {}
