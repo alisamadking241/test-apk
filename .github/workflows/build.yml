@@ -20,7 +20,6 @@ jobs:
         run: |
           mkdir -p app/src/main/assets
           python3 -c "import os; open('app/src/main/assets/index.html','w',encoding='utf-8').write(os.environ['HTML_CODE'])"
-          ls -lh app/src/main/assets/index.html
 
       - uses: actions/setup-java@v5
         with:
@@ -29,8 +28,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - run: chmod +x gradlew
-      - run: ./gradlew assembleDebug
+      - name: Build APK
+        run: gradle assembleDebug
+
       - run: cp app/build/outputs/apk/debug/app-debug.apk my-app.apk
 
       - uses: softprops/action-gh-release@v2
