@@ -14,32 +14,20 @@ on:
         description: 'Unique build id'
         required: true
         type: string
-      manifest_path:
-        description: 'Repo path to AndroidManifest.xml (preferred)'
-        required: false
-        type: string
-      main_path:
-        description: 'Repo path to MainActivity.java (preferred)'
-        required: false
-        type: string
-      icon_path:
-        description: 'Repo path to custom icon (optional)'
-        required: false
-        type: string
       manifest_xml:
-        description: 'AndroidManifest.xml content (fallback)'
-        required: false
+        description: 'AndroidManifest.xml content'
+        required: true
         type: string
       main_activity_java:
-        description: 'MainActivity.java content (fallback)'
-        required: false
+        description: 'MainActivity.java content'
+        required: true
         type: string
       icon_base64:
-        description: 'Custom launcher icon base64 (fallback)'
+        description: 'Custom launcher icon (base64, optional)'
         required: false
         type: string
       icon_ext:
-        description: 'Icon extension png/webp/jpg (fallback)'
+        description: 'Icon extension (png/webp/jpg)'
         required: false
         type: string
 
@@ -66,9 +54,6 @@ jobs:
 
       - name: Sources + resources likho
         env:
-          MANIFEST_PATH: ${{ inputs.manifest_path }}
-          MAIN_PATH: ${{ inputs.main_path }}
-          ICON_PATH: ${{ inputs.icon_path }}
           MANIFEST_XML: ${{ inputs.manifest_xml }}
           MAIN_JAVA: ${{ inputs.main_activity_java }}
           APP_NAME: ${{ inputs.app_name }}
@@ -81,36 +66,14 @@ jobs:
 
           pkg  = os.environ['PKG'].strip()
           name = os.environ['APP_NAME'].strip()
-
-          mpath = (os.environ.get('MANIFEST_PATH') or '').strip()
-          jpath = (os.environ.get('MAIN_PATH') or '').strip()
-          ipath = (os.environ.get('ICON_PATH') or '').strip()
+          manifest = os.environ['MANIFEST_XML']
+          main     = os.environ['MAIN_JAVA']
           icon_b64 = (os.environ.get('ICON_B64') or '').strip()
-
-          # ---------- source: branch files first, inputs as fallback ----------
-          mode = 'inputs'
-          manifest = ''
-          main = ''
-
-          if mpath and jpath and pathlib.Path(mpath).is_file() and pathlib.Path(jpath).is_file():
-              manifest = pathlib.Path(mpath).read_text(encoding='utf-8')
-              main = pathlib.Path(jpath).read_text(encoding='utf-8')
-              mode = 'branch'
-          else:
-              manifest = os.environ.get('MANIFEST_XML') or ''
-              main = os.environ.get('MAIN_JAVA') or ''
-
-          if not manifest.strip():
-              raise SystemExit('Manifest khaali hai (na path, na input)')
-          if not main.strip():
-              raise SystemExit('MainActivity khaali hai (na path, na input)')
 
           if not re.match(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$', pkg):
               raise SystemExit('Bad package: ' + pkg)
           if not name:
               raise SystemExit('Empty app name')
-
-          print('source mode:', mode)
 
           src = pathlib.Path('app/src/main')
 
@@ -142,37 +105,28 @@ jobs:
               encoding='utf-8')
 
           # ---------- icon ----------
-          raw_icon = b''
-          if ipath and pathlib.Path(ipath).is_file():
-              raw_icon = pathlib.Path(ipath).read_bytes()
-          elif icon_b64:
-              try:
-                  raw_icon = base64.b64decode(re.sub(r'\s+', '', icon_b64))
-              except Exception as e:
-                  print('icon decode fail:', e)
-                  raw_icon = b''
-
           wrote_icon = False
-          if raw_icon:
+          if icon_b64:
               try:
+                  raw = base64.b64decode(re.sub(r'\s+', '', icon_b64))
                   ext = None
-                  if raw_icon[:4] == b'\x89PNG':
+                  if raw[:4] == b'\x89PNG':
                       ext = 'png'
-                  elif raw_icon[:4] == b'RIFF' and raw_icon[8:12] == b'WEBP':
+                  elif raw[:4] == b'RIFF' and raw[8:12] == b'WEBP':
                       ext = 'webp'
-                  elif raw_icon[:2] == b'\xff\xd8':
+                  elif raw[:2] == b'\xff\xd8':
                       ext = 'jpg'
-                  if ext and 0 < len(raw_icon) <= 400000:
+                  if ext and len(raw) > 0 and len(raw) <= 400000:
                       d = res / 'mipmap-xxxhdpi'
                       d.mkdir(parents=True, exist_ok=True)
-                      (d / ('ic_launcher.' + ext)).write_bytes(raw_icon)
-                      (d / ('ic_launcher_round.' + ext)).write_bytes(raw_icon)
+                      (d / ('ic_launcher.' + ext)).write_bytes(raw)
+                      (d / ('ic_launcher_round.' + ext)).write_bytes(raw)
                       wrote_icon = True
-                      print('custom icon:', ext, len(raw_icon), 'bytes')
+                      print('custom icon:', ext, len(raw), 'bytes')
                   else:
                       print('icon rejected, fallback')
               except Exception as e:
-                  print('icon write fail:', e)
+                  print('icon decode fail:', e)
 
           if not wrote_icon:
               seed = int(hashlib.sha256(name.encode('utf-8')).hexdigest()[:8], 16)
@@ -292,11 +246,3 @@ jobs:
           files: out/*.apk
           draft: false
           prerelease: false
-
-      - name: Branch cleanup
-        if: always() && github.ref_name != 'main'
-        run: |
-          curl -s -X DELETE \
-            -H "Authorization: Bearer ${{ github.token }}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/git/refs/heads/${{ github.ref_name }}"
