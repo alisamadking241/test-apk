@@ -44,7 +44,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Sources likho (package + name apply)
+      - name: Sources + resources likho
         env:
           MANIFEST_XML: ${{ inputs.manifest_xml }}
           MAIN_JAVA: ${{ inputs.main_activity_java }}
@@ -52,7 +52,7 @@ jobs:
           PKG: ${{ inputs.package_name }}
         run: |
           python3 - <<'PY'
-          import os, re, pathlib, shutil
+          import os, re, pathlib, shutil, struct, zlib, hashlib
 
           pkg  = os.environ['PKG'].strip()
           name = os.environ['APP_NAME'].strip()
@@ -61,41 +61,118 @@ jobs:
 
           if not re.match(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$', pkg):
               raise SystemExit('Bad package: ' + pkg)
+          if not name:
+              raise SystemExit('Empty app name')
 
-          # 1) java tree clean + correct package dir
-          java_root = pathlib.Path('app/src/main/java')
+          src = pathlib.Path('app/src/main')
+
+          # ---------- java ----------
+          java_root = src / 'java'
           if java_root.exists():
               shutil.rmtree(java_root)
           pkg_dir = java_root.joinpath(*pkg.split('.'))
           pkg_dir.mkdir(parents=True, exist_ok=True)
 
-          # 2) MainActivity: force package line
           main = re.sub(r'^\s*package\s+[\w.]+\s*;', 'package %s;' % pkg, main, count=1, flags=re.M)
           if not re.search(r'^\s*package\s', main, re.M):
               main = 'package %s;\n\n' % pkg + main
           (pkg_dir / 'MainActivity.java').write_text(main, encoding='utf-8')
 
-          # 3) manifest: package attr out (AGP 8 wants namespace), activity + label fixed
-          esc = name.replace('&', '&amp;').replace('"', '\\"')
+          # ---------- res ----------
+          res = src / 'res'
+          if res.exists():
+              shutil.rmtree(res)
+          (res / 'values').mkdir(parents=True)
+
+          def esc(s):
+              return (s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+                       .replace('"', '\\"').replace("'", "\\'"))
+
+          (res / 'values/strings.xml').write_text(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources>\n    <string name="app_name">%s</string>\n</resources>\n' % esc(name),
+              encoding='utf-8')
+
+          seed = int(hashlib.sha256(name.encode('utf-8')).hexdigest()[:8], 16)
+          bg = ((seed >> 16) & 0xFF, (seed >> 8) & 0xFF, seed & 0xFF)
+          bg = tuple(int(c * 0.55 + 40) for c in bg)
+
+          def write_png(path, size):
+              r = max(2, int(size * 0.22))
+              inset = int(size * 0.26)
+              raw = bytearray()
+              for y in range(size):
+                  raw.append(0)
+                  for x in range(size):
+                      corner = False
+                      if x < r and y < r:
+                          corner = (x - r) ** 2 + (y - r) ** 2 > r * r
+                      elif x >= size - r and y < r:
+                          corner = (x - (size - r - 1)) ** 2 + (y - r) ** 2 > r * r
+                      elif x < r and y >= size - r:
+                          corner = (x - r) ** 2 + (y - (size - r - 1)) ** 2 > r * r
+                      elif x >= size - r and y >= size - r:
+                          corner = (x - (size - r - 1)) ** 2 + (y - (size - r - 1)) ** 2 > r * r
+                      if corner:
+                          raw.extend((0, 0, 0, 0))
+                      elif inset <= x < size - inset and inset <= y < size - inset:
+                          raw.extend((255, 255, 255, 255))
+                      else:
+                          raw.extend(bg + (255,))
+
+              def chunk(t, d):
+                  c = t + d
+                  return struct.pack('>I', len(d)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+
+              path.write_bytes(
+                  b'\x89PNG\r\n\x1a\n'
+                  + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0))
+                  + chunk(b'IDAT', zlib.compress(bytes(raw), 9))
+                  + chunk(b'IEND', b''))
+
+          for dens, size in (('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)):
+              d = res / ('mipmap-' + dens)
+              d.mkdir(parents=True, exist_ok=True)
+              write_png(d / 'ic_launcher.png', size)
+              write_png(d / 'ic_launcher_round.png', size)
+
+          # ---------- manifest ----------
+          manifest = re.sub(r'\s+xmlns:tools\s*=\s*"[^"]*"', '', manifest)
+          manifest = re.sub(r'\s+tools:[\w.]+\s*=\s*"[^"]*"', '', manifest)
           manifest = re.sub(r'\s+package\s*=\s*"[^"]*"', '', manifest, count=1)
+          manifest = re.sub(r'\s+android:theme\s*=\s*"[^"]*"', '', manifest)
+          manifest = re.sub(r'\s+android:(icon|roundIcon|label)\s*=\s*"[^"]*"', '', manifest)
+
+          if '<activity' not in manifest or 'MainActivity' not in manifest:
+              raise SystemExit('Manifest me launcher activity nahi hai')
+
+          m = re.search(r'<application\b[^>]*?(/?)>', manifest)
+          if not m:
+              raise SystemExit('Manifest me <application> nahi hai')
+          tag = m.group(0)
+          tag = re.sub(r'\s+android:name\s*=\s*"[^"]*"', '', tag)
+          if tag.endswith('/>'):
+              tag = tag[:-2] + '\n        android:label="@string/app_name"\n        android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"\n        android:theme="@android:style/Theme.Material">'
+          else:
+              tag = tag[:-1] + '\n        android:label="@string/app_name"\n        android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"\n        android:theme="@android:style/Theme.Material">'
+          manifest = manifest[:m.start()] + tag + manifest[m.end():]
+
           manifest = re.sub(r'android:name\s*=\s*"[^"]*MainActivity"',
                             'android:name="%s.MainActivity"' % pkg, manifest)
-          if 'android:label' in manifest:
-              manifest = re.sub(r'android:label\s*=\s*"[^"]*"',
-                                'android:label="%s"' % esc, manifest)
-          else:
-              manifest = manifest.replace('<application',
-                                          '<application\n        android:label="%s"' % esc, 1)
+          if 'android:exported' not in manifest:
+              manifest = manifest.replace(
+                  'android:name="%s.MainActivity"' % pkg,
+                  'android:name="%s.MainActivity" android:exported="true"' % pkg)
+
           pathlib.Path('app/src/main/AndroidManifest.xml').write_text(manifest, encoding='utf-8')
 
-          # 4) gradle: namespace + applicationId
+          # ---------- gradle ----------
           for f in ('app/build.gradle', 'app/build.gradle.kts'):
               p = pathlib.Path(f)
               if not p.exists():
                   continue
               t = p.read_text(encoding='utf-8')
-              kts = f.endswith('.kts')
-              eq = ' = ' if kts else ' '
+              eq = ' = ' if f.endswith('.kts') else ' '
               if re.search(r'namespace\s*=?\s*["\']', t):
                   t = re.sub(r'namespace\s*=?\s*["\'][^"\']*["\']', 'namespace%s"%s"' % (eq, pkg), t, count=1)
               else:
@@ -106,6 +183,9 @@ jobs:
                   t = re.sub(r'defaultConfig\s*\{', 'defaultConfig {\n        applicationId%s"%s"' % (eq, pkg), t, count=1)
               p.write_text(t, encoding='utf-8')
               break
+
+          print('package :', pkg)
+          print('name    :', name)
           PY
 
       - name: Build APK
@@ -129,12 +209,3 @@ jobs:
           files: out/*.apk
           draft: false
           prerelease: false
-      - name: Build APK
-        run: gradle assembleDebug
-
-      - run: cp app/build/outputs/apk/debug/app-debug.apk my-app.apk
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          files: my-app.apk
