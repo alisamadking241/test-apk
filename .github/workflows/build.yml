@@ -2,6 +2,18 @@ name: Build APK
 on:
   workflow_dispatch:
     inputs:
+      app_name:
+        description: 'App name'
+        required: true
+        type: string
+      package_name:
+        description: 'Package name'
+        required: true
+        type: string
+      build_id:
+        description: 'Unique build id'
+        required: true
+        type: string
       manifest_xml:
         description: 'AndroidManifest.xml content'
         required: true
@@ -11,6 +23,12 @@ on:
         required: true
         type: string
 
+run-name: build-${{ inputs.build_id }}
+
+concurrency:
+  group: build-${{ inputs.build_id }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,15 +37,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Java sources likho
-        env:
-          MANIFEST_XML: ${{ github.event.inputs.manifest_xml }}
-          MAIN_JAVA: ${{ github.event.inputs.main_activity_java }}
-        run: |
-          mkdir -p app/src/main/java/com/generated/app
-          python3 -c "import os; open('app/src/main/AndroidManifest.xml','w',encoding='utf-8').write(os.environ['MANIFEST_XML'])"
-          python3 -c "import os; open('app/src/main/java/com/generated/app/MainActivity.java','w',encoding='utf-8').write(os.environ['MAIN_JAVA'])"
-
       - uses: actions/setup-java@v5
         with:
           java-version: '17'
@@ -35,6 +44,91 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Sources likho (package + name apply)
+        env:
+          MANIFEST_XML: ${{ inputs.manifest_xml }}
+          MAIN_JAVA: ${{ inputs.main_activity_java }}
+          APP_NAME: ${{ inputs.app_name }}
+          PKG: ${{ inputs.package_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib, shutil
+
+          pkg  = os.environ['PKG'].strip()
+          name = os.environ['APP_NAME'].strip()
+          manifest = os.environ['MANIFEST_XML']
+          main     = os.environ['MAIN_JAVA']
+
+          if not re.match(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$', pkg):
+              raise SystemExit('Bad package: ' + pkg)
+
+          # 1) java tree clean + correct package dir
+          java_root = pathlib.Path('app/src/main/java')
+          if java_root.exists():
+              shutil.rmtree(java_root)
+          pkg_dir = java_root.joinpath(*pkg.split('.'))
+          pkg_dir.mkdir(parents=True, exist_ok=True)
+
+          # 2) MainActivity: force package line
+          main = re.sub(r'^\s*package\s+[\w.]+\s*;', 'package %s;' % pkg, main, count=1, flags=re.M)
+          if not re.search(r'^\s*package\s', main, re.M):
+              main = 'package %s;\n\n' % pkg + main
+          (pkg_dir / 'MainActivity.java').write_text(main, encoding='utf-8')
+
+          # 3) manifest: package attr out (AGP 8 wants namespace), activity + label fixed
+          esc = name.replace('&', '&amp;').replace('"', '\\"')
+          manifest = re.sub(r'\s+package\s*=\s*"[^"]*"', '', manifest, count=1)
+          manifest = re.sub(r'android:name\s*=\s*"[^"]*MainActivity"',
+                            'android:name="%s.MainActivity"' % pkg, manifest)
+          if 'android:label' in manifest:
+              manifest = re.sub(r'android:label\s*=\s*"[^"]*"',
+                                'android:label="%s"' % esc, manifest)
+          else:
+              manifest = manifest.replace('<application',
+                                          '<application\n        android:label="%s"' % esc, 1)
+          pathlib.Path('app/src/main/AndroidManifest.xml').write_text(manifest, encoding='utf-8')
+
+          # 4) gradle: namespace + applicationId
+          for f in ('app/build.gradle', 'app/build.gradle.kts'):
+              p = pathlib.Path(f)
+              if not p.exists():
+                  continue
+              t = p.read_text(encoding='utf-8')
+              kts = f.endswith('.kts')
+              eq = ' = ' if kts else ' '
+              if re.search(r'namespace\s*=?\s*["\']', t):
+                  t = re.sub(r'namespace\s*=?\s*["\'][^"\']*["\']', 'namespace%s"%s"' % (eq, pkg), t, count=1)
+              else:
+                  t = re.sub(r'android\s*\{', 'android {\n    namespace%s"%s"' % (eq, pkg), t, count=1)
+              if re.search(r'applicationId\s*=?\s*["\']', t):
+                  t = re.sub(r'applicationId\s*=?\s*["\'][^"\']*["\']', 'applicationId%s"%s"' % (eq, pkg), t, count=1)
+              elif re.search(r'defaultConfig\s*\{', t):
+                  t = re.sub(r'defaultConfig\s*\{', 'defaultConfig {\n        applicationId%s"%s"' % (eq, pkg), t, count=1)
+              p.write_text(t, encoding='utf-8')
+              break
+          PY
+
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: APK rename
+        env:
+          APP_NAME: ${{ inputs.app_name }}
+          BUILD_ID: ${{ inputs.build_id }}
+        run: |
+          mkdir -p out
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          test -n "$APK" || { echo "No APK produced"; exit 1; }
+          SAFE=$(python3 -c "import os,re;print(re.sub(r'[^A-Za-z0-9]+','-',os.environ['APP_NAME']).strip('-') or 'app')")
+          cp "$APK" "out/${SAFE}-${BUILD_ID}.apk"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ inputs.build_id }}
+          name: ${{ inputs.app_name }} (${{ inputs.build_id }})
+          files: out/*.apk
+          draft: false
+          prerelease: false
       - name: Build APK
         run: gradle assembleDebug
 
